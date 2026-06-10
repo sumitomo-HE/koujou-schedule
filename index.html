@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>着工予定カレンダー</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Yu Gothic', 'YuGothic', 'Hiragino Kaku Gothic ProN', sans-serif;
+    background: #f0f2f5;
+    color: #1a1a2e;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .top-bar {
+    background: #b8c8e8;
+    color: #2d3a4a;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .top-bar h1 {
+    font-size: 0.9rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    border-left: 3px solid #7a9cc4;
+    padding-left: 8px;
+  }
+  .top-actions { display: flex; gap: 6px; align-items: center; }
+  .btn {
+    border: none; border-radius: 6px; padding: 5px 10px;
+    font-size: 0.7rem; font-weight: 700; cursor: pointer;
+    font-family: inherit; display: flex; align-items: center; gap: 4px;
+  }
+  .btn-add { background: #2563eb; color: #fff; }
+  .btn-add:active { background: #1d4ed8; }
+  .btn-excel { background: #059669; color: #fff; }
+  .btn-excel:active { background: #047857; }
+  .save-indicator {
+    font-size: 0.6rem; color: #4a5a72;
+    display: flex; align-items: center; gap: 4px;
+  }
+  .save-dot { width: 6px; height: 6px; border-radius: 50%; background: #10b981; }
+  .save-dot.dirty { background: #f59e0b; }
+  .save-dot.dirty { background: #f59e0b; }
+
+  .legend-bar {
+    background: #d0ddf0; padding: 5px 14px;
+    display: flex; gap: 10px; flex-wrap: wrap; flex-shrink: 0;
+    align-items: center;
+  }
+  .legend-item { display: flex; align-items: center; gap: 4px; font-size: 0.6rem; color: #4a5a72; }
+  .legend-dot { width: 8px; height: 8px; border-radius: 2px; }
+
+  .scroll-outer { flex: 1; overflow: hidden; position: relative; }
+  .scroll-box { width: 100%; height: 100%; overflow: auto; touch-action: none; }
+
+  .grid-container { display: flex; min-height: 100%; }
+
+  .left-col {
+    position: sticky; left: 0; z-index: 10;
+    background: #dce8f5; flex-shrink: 0; width: 130px;
+  }
+  .left-col-header {
+    height: 48px; background: #c8d8ee;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.6rem; color: #4a5a72;
+    border-bottom: 2px solid #aabdd8;
+    position: sticky; top: 0; z-index: 11;
+  }
+  .left-row {
+    height: 52px; display: flex; flex-direction: column;
+    justify-content: center; padding: 4px 8px;
+    border-bottom: 1px solid #b8cce0;
+    cursor: pointer; transition: background 0.15s;
+  }
+  .left-row:active { background: #c0d4e8; }
+  .left-row .type-tag {
+    font-size: 0.52rem; font-weight: 700; padding: 1px 5px;
+    border-radius: 3px; display: inline-block; margin-bottom: 3px; width: fit-content;
+  }
+  .left-row .name { font-size: 0.65rem; color: #2d3a4a; font-weight: 600; line-height: 1.3; }
+  .left-row .edit-hint { font-size: 0.5rem; color: #7a8fa8; margin-top: 1px; }
+
+  .right-area { position: relative; flex-shrink: 0; }
+
+  .date-header {
+    display: flex; position: sticky; top: 0; z-index: 8;
+    background: #fff; border-bottom: 2px solid #e2e8f0; height: 48px;
+  }
+  .day-hcell {
+    flex-shrink: 0; text-align: center; font-size: 0.6rem; font-weight: 600;
+    padding-top: 20px; border-right: 1px solid #f1f5f9; color: #94a3b8; position: relative;
+  }
+  .day-hcell.sun { color: #ef4444; background: rgba(239,68,68,0.05); }
+  .day-hcell.sat { color: #3b82f6; background: rgba(59,130,246,0.05); }
+  .day-hcell.today-h { color: #2563eb; font-weight: 800; }
+  .day-hcell.today-h::after {
+    content: ''; position: absolute; bottom: 3px; left: 50%;
+    transform: translateX(-50%); width: 4px; height: 4px;
+    background: #2563eb; border-radius: 50%;
+  }
+  .month-label {
+    position: absolute; top: 3px; left: 3px;
+    font-size: 0.55rem; font-weight: 700; color: #64748b;
+    white-space: nowrap; pointer-events: none;
+  }
+
+  .grid-rows { position: relative; }
+  .grid-row {
+    display: flex; height: 52px; border-bottom: 1px solid #f1f5f9; background: #fff;
+  }
+  .grid-row:nth-child(even) { background: #fafbfc; }
+  .gcell { flex-shrink: 0; border-right: 1px solid #f1f5f9; }
+  .gcell.sun { background: rgba(239,68,68,0.03); }
+  .gcell.sat { background: rgba(59,130,246,0.03); }
+  .gcell.today-c { background: rgba(37,99,235,0.07); }
+
+  /* イベントバー */
+  .event-bar {
+    position: absolute; border-radius: 6px;
+    display: flex; align-items: center;
+    font-size: 0.62rem; font-weight: 700;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    z-index: 3; color: #fff;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.18);
+    user-select: none; touch-action: none;
+    transition: box-shadow 0.15s;
+  }
+  .event-bar.selected {
+    box-shadow: 0 0 0 2.5px #fff, 0 0 0 4px rgba(37,99,235,0.7), 0 4px 10px rgba(0,0,0,0.25);
+    z-index: 5;
+  }
+  .bar-label { flex: 1; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; }
+  /* 左右リサイズハンドル */
+  .bar-handle {
+    width: 14px; height: 100%; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    cursor: ew-resize; touch-action: none;
+    opacity: 0.7; font-size: 0.65rem;
+  }
+  .bar-handle-left  { border-radius: 6px 0 0 6px; }
+  .bar-handle-right { border-radius: 0 6px 6px 0; }
+
+  /* バー選択時のアクションボタン */
+  .bar-actions {
+    position: absolute; z-index: 20;
+    display: flex; gap: 4px; background: #1e293b;
+    border-radius: 8px; padding: 5px 7px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.3);
+    white-space: nowrap;
+  }
+  .bar-actions .bab {
+    border: none; border-radius: 5px; padding: 4px 9px;
+    font-size: 0.65rem; font-weight: 700; cursor: pointer;
+    font-family: inherit; color: #fff;
+  }
+  .bab-edit { background: #2563eb; }
+  .bab-del  { background: #dc2626; }
+  .bab-close { background: #475569; }
+
+  .today-line {
+    position: absolute; top: 0; bottom: 0; width: 2px;
+    background: #2563eb; z-index: 4; pointer-events: none;
+  }
+  .today-line-label {
+    position: absolute; top: -18px; left: 50%; transform: translateX(-50%);
+    font-size: 0.5rem; color: #2563eb; font-weight: 700; white-space: nowrap;
+  }
+
+  .undated-section {
+    background: #fff; border-top: 2px solid #e2e8f0;
+    padding: 8px 14px; flex-shrink: 0;
+  }
+  .undated-title { font-size: 0.62rem; color: #94a3b8; font-weight: 700; margin-bottom: 5px; }
+  .undated-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .undated-chip {
+    border-radius: 20px; padding: 4px 10px; font-size: 0.62rem; font-weight: 700;
+    cursor: pointer; color: #fff; display: flex; align-items: center; gap: 5px;
+  }
+  .undated-chip:active { filter: brightness(1.1); }
+
+  /* モーダル */
+  .modal-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.55); z-index: 100;
+    align-items: center; justify-content: center;
+  }
+  .modal-overlay.open { display: flex; }
+  .modal {
+    background: #fff; border-radius: 14px; padding: 20px;
+    width: 310px; max-width: 92vw;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.25);
+  }
+  .modal h2 {
+    font-size: 0.85rem; font-weight: 700; margin-bottom: 14px;
+    color: #1a1a2e; border-left: 3px solid #2563eb; padding-left: 8px;
+  }
+  .form-row { margin-bottom: 10px; }
+  .form-row label { display: block; font-size: 0.65rem; font-weight: 700; color: #374151; margin-bottom: 3px; }
+  .form-row input, .form-row select {
+    width: 100%; padding: 7px 10px; border: 1.5px solid #e2e8f0;
+    border-radius: 7px; font-size: 0.78rem; font-family: inherit; color: #1a1a2e;
+    background: #f8fafc; outline: none;
+  }
+  .form-row input:focus, .form-row select:focus { border-color: #2563eb; background: #fff; }
+  .form-row .sub { font-size: 0.58rem; color: #94a3b8; margin-top: 2px; }
+  .modal-actions { display: flex; gap: 8px; margin-top: 14px; }
+  .btn-msave { background: #2563eb; color: #fff; flex: 1; justify-content: center; padding: 8px; border-radius: 7px; }
+  .btn-mdel  { background: #fee2e2; color: #dc2626; padding: 8px 12px; border-radius: 7px; }
+  .btn-mcancel { background: #f1f5f9; color: #64748b; padding: 8px 12px; border-radius: 7px; }
+
+  .toast {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    background: rgba(15,23,42,0.88); color: #e2e8f0;
+    font-size: 0.65rem; padding: 6px 16px; border-radius: 20px;
+    pointer-events: none; white-space: nowrap; z-index: 300;
+    transition: opacity 0.4s;
+  }
+</style>
+</head>
+<body>
+
+<div class="top-bar">
+  <h1>着工予定カレンダー 2026</h1>
+  <div class="top-actions">
+    <div class="save-indicator">
+      <div class="save-dot" id="saveDot"></div>
+      <span id="saveLabel">保存済</span>
+    </div>
+    <button class="btn btn-excel" onclick="exportExcel()">📥 Excel</button>
+    <button class="btn btn-add" onclick="openModal(null)">＋ 追加</button>
+  </div>
+</div>
+<div class="legend-bar">
+  <div class="legend-item"><div class="legend-dot" style="background:#3b82f6"></div>MC系</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#10b981"></div>からやま系</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#f59e0b"></div>FM系</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#ec4899"></div>LW系</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#8b5cf6"></div>その他</div>
+  <div class="legend-item" style="margin-left:auto;color:#6a7a92;font-size:0.55rem;">左端⋮→開始日　右端⋮→終了日　ピンチ→ズーム</div>
+</div>
+
+<div class="scroll-outer">
+  <div class="scroll-box" id="scrollBox">
+    <div class="grid-container" id="gridContainer">
+      <div class="left-col" id="leftCol">
+        <div class="left-col-header">店舗名</div>
+      </div>
+      <div class="right-area" id="rightArea"></div>
+    </div>
+  </div>
+</div>
+
+<div class="undated-section" id="undatedSection" style="display:none">
+  <div class="undated-title">▼ 日程未確定</div>
+  <div class="undated-chips" id="undatedChips"></div>
+</div>
+
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal">
+    <h2 id="modalTitle">物件編集</h2>
+    <div class="form-row">
+      <label>店舗名</label>
+      <input type="text" id="fName" placeholder="例：MC鎌倉常盤店">
+    </div>
+    <div class="form-row">
+      <label>種別</label>
+      <select id="fType">
+        <option value="MC">MC系</option>
+        <option value="KY">からやま系</option>
+        <option value="FM">FM系</option>
+        <option value="LW">LW系</option>
+        <option value="OTHER">その他</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label>着工日</label>
+      <input type="date" id="fDate">
+      <div class="sub">未確定の場合は空欄OK</div>
+    </div>
+    <div class="form-row">
+      <label>表示日数（バーの長さ）</label>
+      <input type="number" id="fDays" min="1" max="60" value="7">
+      <div class="sub">右端ドラッグでも変更できます</div>
+    </div>
+    <div class="form-row">
+      <label>備考</label>
+      <input type="text" id="fNote" placeholder="例：3.5寸在来・施工元請">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-msave" onclick="saveEvent()">保存</button>
+      <button class="btn btn-mdel" id="btnDel" onclick="deleteEvent()">削除</button>
+      <button class="btn btn-mcancel" onclick="closeModal()">キャンセル</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" style="opacity:0"></div>
+
+<script>
+// ===== デフォルトデータ =====
+const DEFAULT_EVENTS = [
+  { id:1, date:'2026-06-05', name:'MC鎌倉常盤店（3.5寸在来）施工元請', note:'', type:'MC', days:7 },
+  { id:2, date:'2026-06-25', name:'MC平塚南豊田店（3.5寸在来）', note:'', type:'MC', days:7 },
+  { id:3, date:'2026-07-10', name:'からやま横浜新羽店', note:'', type:'KY', days:7 },
+  { id:4, date:'2026-08-17', name:'FM橋本駅前店', note:'', type:'FM', days:7 },
+  { id:5, date:'2026-08-25', name:'MC川崎南野川店（3.5寸在来）', note:'', type:'MC', days:7 },
+  { id:6, date:'', name:'MC多摩境店（3.5寸在来）', note:'2026/10/中', type:'MC', days:7 },
+  { id:7, date:'', name:'LW横浜原宿店', note:'2026/10〜12頃', type:'LW', days:7 },
+];
+
+// ===== Firebase 設定 =====
+const FIREBASE_URL = 'https://niage-management-default-rtdb.firebaseio.com';
+const FIREBASE_API_KEY = 'AIzaSyC8vowjv77Fm2nsqwkPZLVTnmCLxqN_oOU';
+const DB_PATH = '/koujou_schedule.json';
+
+async function loadData() {
+  try {
+    showToast('📡 読み込み中...');
+    const res = await fetch(`${FIREBASE_URL}${DB_PATH}?auth=${FIREBASE_API_KEY}`);
+    if (!res.ok) throw new Error('fetch failed');
+    const data = await res.json();
+    if (data && data.events) {
+      events = data.events;
+      nextId = data.nextId || (Math.max(...events.map(e=>e.id)) + 1);
+    } else {
+      events = JSON.parse(JSON.stringify(DEFAULT_EVENTS));
+      nextId = 8;
+      await saveData(); // 初回は保存
+    }
+    setSaveState(false);
+    showToast('✓ 読み込みました');
+  } catch(e) {
+    console.error(e);
+    // オフライン時はlocalStorageにフォールバック
+    try {
+      const raw = localStorage.getItem('koujou_schedule_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        events = parsed.events || DEFAULT_EVENTS;
+        nextId = parsed.nextId || 8;
+        showToast('⚠ オフライン：ローカルデータを使用');
+      } else {
+        events = JSON.parse(JSON.stringify(DEFAULT_EVENTS));
+        nextId = 8;
+      }
+    } catch(e2) {
+      events = JSON.parse(JSON.stringify(DEFAULT_EVENTS));
+      nextId = 8;
+    }
+  }
+}
+
+async function saveData() {
+  try {
+    const payload = JSON.stringify({ events, nextId });
+    const res = await fetch(`${FIREBASE_URL}${DB_PATH}?auth=${FIREBASE_API_KEY}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload
+    });
+    if (!res.ok) throw new Error('save failed');
+    // バックアップとしてlocalStorageにも保存
+    localStorage.setItem('koujou_schedule_v1', payload);
+    setSaveState(false);
+    showToast('✓ 保存しました');
+  } catch(e) {
+    console.error(e);
+    // オフライン時はlocalStorageに保存
+    try {
+      localStorage.setItem('koujou_schedule_v1', JSON.stringify({ events, nextId }));
+      showToast('⚠ オフライン：ローカルに保存しました');
+    } catch(e2) {
+      showToast('⚠ 保存に失敗しました');
+    }
+  }
+}
+
+// ===== Excel出力 =====
+function exportExcel() {
+  try {
+    const wb = XLSX.utils.book_new();
+    const typeLabels = { MC:'MC系', KY:'からやま系', FM:'FM系', LW:'LW系', OTHER:'その他' };
+
+    // 着工済み・予定シート
+    const rows = [['No.','店舗名','種別','着工日','表示日数','備考']];
+    events.forEach((ev, i) => {
+      rows.push([
+        i + 1,
+        ev.name,
+        typeLabels[ev.type] || ev.type,
+        ev.date || ev.note || '未定',
+        ev.days || 7,
+        ev.note || ''
+      ]);
+    });
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    // 列幅設定
+    ws['!cols'] = [
+      {wch:5},{wch:35},{wch:12},{wch:14},{wch:10},{wch:20}
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, '着工予定');
+
+    const now = new Date();
+    const fname = `着工予定_${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}.xlsx`;
+    XLSX.writeFile(wb, fname);
+    showToast('📥 Excelを出力しました');
+  } catch(e) {
+    console.error(e);
+    showToast('⚠ Excel出力に失敗しました');
+  }
+}
+
+function setSaveState(dirty) {
+  const dot = document.getElementById('saveDot');
+  const lbl = document.getElementById('saveLabel');
+  if (dirty) {
+    dot.classList.add('dirty');
+    lbl.textContent = '未保存';
+  } else {
+    dot.classList.remove('dirty');
+    lbl.textContent = '保存済';
+  }
+}
+
+// ===== 定数 =====
+let DAY_W = 36;
+const DAY_W_MIN = 14;
+const DAY_W_MAX = 80;
+const ROW_H = 52;
+const HEADER_H = 48;
+const startDate = new Date(2026, 4, 25);
+const endDate   = new Date(2026, 11, 25);
+const today     = new Date(2026, 5, 10);
+
+const TYPE_COLORS = { MC:'#3b82f6', KY:'#10b981', FM:'#f59e0b', LW:'#ec4899', OTHER:'#8b5cf6' };
+const TYPE_LABELS = { MC:'MC', KY:'からやま', FM:'FM', LW:'LW', OTHER:'他' };
+
+let events = [];
+let nextId = 8;
+let editingId = null;
+let selectedId = null;
+let barActionsEl = null;
+
+function updateScrollSize() {
+  const inner = document.getElementById('gridContainer');
+  const scaler = document.getElementById('scaler');
+  if (!scaler || !inner) return;
+  scaler.style.width  = (inner.offsetWidth  * curScale) + 'px';
+  scaler.style.height = (inner.offsetHeight * curScale) + 'px';
+}
+let curScale = 1;
+const SCALE_MIN = 0.3;
+const SCALE_MAX = 3.0;
+function daysBetween(a, b) { return Math.round((b - a) / 86400000); }
+function parseDate(s) {
+  if (!s) return null;
+  const [y,m,d] = s.split('-').map(Number);
+  return new Date(y, m-1, d);
+}
+function addDays(d, n) { const r = new Date(d); r.setDate(r.getDate()+n); return r; }
+function toDateStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+const totalDays = daysBetween(startDate, endDate) + 1;
+
+// ===== Toast =====
+let toastTimer;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.opacity = '1';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.opacity = '0'; }, 2000);
+}
+
+// ===== 描画 =====
+function render() {
+  const datedEvents   = events.filter(e => e.date);
+  const undatedEvents = events.filter(e => !e.date);
+  const totalW = totalDays * DAY_W;
+
+  const leftCol  = document.getElementById('leftCol');
+  const rightArea = document.getElementById('rightArea');
+  leftCol.innerHTML = '<div class="left-col-header">店舗名</div>';
+  rightArea.innerHTML = '';
+
+  // 日付ヘッダー
+  const dateHeader = document.createElement('div');
+  dateHeader.className = 'date-header';
+  dateHeader.style.width = totalW + 'px';
+  let prevMonth = -1;
+  for (let i = 0; i < totalDays; i++) {
+    const d = new Date(startDate); d.setDate(d.getDate() + i);
+    const dow = d.getDay();
+    const isTodayCol = daysBetween(startDate, today) === i;
+    const cell = document.createElement('div');
+    cell.className = 'day-hcell' + (dow===0?' sun':dow===6?' sat':'') + (isTodayCol?' today-h':'');
+    cell.style.width = DAY_W + 'px';
+    cell.textContent = d.getDate();
+    if (d.getMonth() !== prevMonth) {
+      const ml = document.createElement('span');
+      ml.className = 'month-label';
+      ml.textContent = `${d.getMonth()+1}月`;
+      cell.appendChild(ml);
+      prevMonth = d.getMonth();
+    }
+    dateHeader.appendChild(cell);
+  }
+  rightArea.appendChild(dateHeader);
+
+  // グリッド行
+  const gridRows = document.createElement('div');
+  gridRows.className = 'grid-rows';
+  gridRows.style.cssText = `position:relative;width:${totalW}px;`;
+
+  datedEvents.forEach((ev, ri) => {
+    // 左列
+    const lr = document.createElement('div');
+    lr.className = 'left-row';
+    lr.onclick = () => openModal(ev.id);
+    const tag = document.createElement('span');
+    tag.className = 'type-tag';
+    tag.style.cssText = `background:${TYPE_COLORS[ev.type]||TYPE_COLORS.OTHER};color:#fff`;
+    tag.textContent = TYPE_LABELS[ev.type]||'他';
+    const nm = document.createElement('div');
+    nm.className = 'name';
+    nm.textContent = ev.name;
+    const hint = document.createElement('div');
+    hint.className = 'edit-hint';
+    hint.textContent = '✎ タップで編集';
+    lr.append(tag, nm, hint);
+    leftCol.appendChild(lr);
+
+    // グリッド行
+    const row = document.createElement('div');
+    row.className = 'grid-row';
+    row.style.width = totalW + 'px';
+    for (let i = 0; i < totalDays; i++) {
+      const d = new Date(startDate); d.setDate(d.getDate() + i);
+      const dow = d.getDay();
+      const isTodayCol = daysBetween(startDate, today) === i;
+      const gc = document.createElement('div');
+      gc.className = 'gcell' + (dow===0?' sun':dow===6?' sat':'') + (isTodayCol?' today-c':'');
+      gc.style.width = DAY_W + 'px';
+      row.appendChild(gc);
+    }
+    gridRows.appendChild(row);
+
+    // バー
+    const evD = parseDate(ev.date);
+    const si = daysBetween(startDate, evD);
+    const barDays = ev.days || 7;
+    if (si >= -barDays && si < totalDays) {
+      const clampStart = Math.max(0, si);
+      const clampEnd   = Math.min(totalDays, si + barDays);
+      const bar = document.createElement('div');
+      bar.className = 'event-bar' + (selectedId===ev.id?' selected':'');
+      bar.dataset.id = ev.id;
+      bar.style.cssText = `
+        left:${clampStart * DAY_W + 2}px;
+        width:${(clampEnd - clampStart) * DAY_W - 4}px;
+        top:${ri * ROW_H + 9}px;
+        height:34px;
+        background:${TYPE_COLORS[ev.type]||TYPE_COLORS.OTHER};
+      `;
+      const handleL = document.createElement('span');
+      handleL.className = 'bar-handle bar-handle-left';
+      handleL.textContent = '⋮';
+      handleL.title = '左端ドラッグで開始日変更';
+      const lbl = document.createElement('span');
+      lbl.className = 'bar-label';
+      lbl.textContent = ev.name;
+      const handleR = document.createElement('span');
+      handleR.className = 'bar-handle bar-handle-right';
+      handleR.textContent = '⋮';
+      handleR.title = '右端ドラッグで終了日変更';
+      bar.append(handleL, lbl, handleR);
+
+      // バータップ
+      bar.addEventListener('pointerdown', e => {
+        if (e.target === handleR) {
+          startResizeRight(e, ev.id);
+        } else if (e.target === handleL) {
+          startResizeLeft(e, ev.id);
+        } else {
+          handleBarTap(e, ev.id, bar);
+        }
+      });
+
+      gridRows.appendChild(bar);
+    }
+  });
+
+  // 今日線
+  const ti = daysBetween(startDate, today);
+  if (ti >= 0 && ti < totalDays) {
+    const line = document.createElement('div');
+    line.className = 'today-line';
+    line.style.left = (ti * DAY_W + 18) + 'px';
+    const lbl2 = document.createElement('div');
+    lbl2.className = 'today-line-label';
+    lbl2.textContent = '今日';
+    line.appendChild(lbl2);
+    gridRows.appendChild(line);
+  }
+
+  rightArea.appendChild(gridRows);
+
+  // 未確定
+  const undSec   = document.getElementById('undatedSection');
+  const undChips = document.getElementById('undatedChips');
+  undChips.innerHTML = '';
+  if (undatedEvents.length > 0) {
+    undSec.style.display = '';
+    undatedEvents.forEach(ev => {
+      const chip = document.createElement('div');
+      chip.className = 'undated-chip';
+      chip.style.background = TYPE_COLORS[ev.type]||TYPE_COLORS.OTHER;
+      chip.innerHTML = `${ev.name}<span style="font-weight:400;font-size:0.55rem;opacity:0.85">${ev.note||'日程未定'}</span>`;
+      chip.onclick = () => openModal(ev.id);
+      undChips.appendChild(chip);
+    });
+  } else {
+    undSec.style.display = 'none';
+  }
+  // スケーラーのサイズ更新（ピンチズームのスクロール範囲を正確に保つ）
+  setTimeout(updateScrollSize, 0);
+}
+
+// ===== バー選択・アクション =====
+function handleBarTap(e, id, barEl) {
+  e.stopPropagation();
+  // 同じバーを再タップ → 選択解除
+  if (selectedId === id) {
+    deselectBar();
+    return;
+  }
+  selectedId = id;
+  removeBarActions();
+  render(); // selected クラス付与のため再描画
+
+  // アクションボタン表示
+  const bar = document.querySelector(`.event-bar[data-id="${id}"]`);
+  if (!bar) return;
+  const gridRect = bar.parentElement.getBoundingClientRect();
+  const barRect  = bar.getBoundingClientRect();
+
+  barActionsEl = document.createElement('div');
+  barActionsEl.className = 'bar-actions';
+
+  const editBtn = document.createElement('button');
+  editBtn.className = 'bab bab-edit';
+  editBtn.textContent = '✎ 編集';
+  editBtn.onclick = (ev2) => { ev2.stopPropagation(); deselectBar(); openModal(id); };
+
+  const delBtn = document.createElement('button');
+  delBtn.className = 'bab bab-del';
+  delBtn.textContent = '🗑 削除';
+  delBtn.onclick = (ev2) => {
+    ev2.stopPropagation();
+    if (confirm('削除しますか？')) {
+      events = events.filter(e => e.id !== id);
+      deselectBar();
+      setSaveState(true);
+      saveData();
+      render();
+    }
+  };
+
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'bab bab-close';
+  closeBtn.textContent = '✕';
+  closeBtn.onclick = (ev2) => { ev2.stopPropagation(); deselectBar(); };
+
+  barActionsEl.append(editBtn, delBtn, closeBtn);
+
+  // 位置：バーの上
+  const sb = document.getElementById('scrollBox');
+  const sbRect = sb.getBoundingClientRect();
+  let top  = barRect.top - sbRect.top + sb.scrollTop - 44;
+  let left = barRect.left - sbRect.left + sb.scrollLeft;
+  if (top < 0) top = barRect.top - sbRect.top + sb.scrollTop + 42;
+
+  barActionsEl.style.cssText = `
+    position:absolute;
+    top:${top}px;
+    left:${left}px;
+  `;
+
+  // scrollBox の内側に付ける（sticky対応）
+  const scrollInner = document.getElementById('gridContainer');
+  scrollInner.appendChild(barActionsEl);
+}
+
+function deselectBar() {
+  selectedId = null;
+  removeBarActions();
+  render();
+}
+function removeBarActions() {
+  if (barActionsEl && barActionsEl.parentNode) {
+    barActionsEl.parentNode.removeChild(barActionsEl);
+  }
+  barActionsEl = null;
+}
+
+// ===== リサイズ右端（終了日 = days変更） =====
+function startResizeRight(e, id) {
+  e.preventDefault(); e.stopPropagation();
+  const ev = events.find(v => v.id === id);
+  if (!ev) return;
+  const startX = e.clientX;
+  const origDays = ev.days || 7;
+  let lastDays = origDays;
+  const onMove = (me) => {
+    const dx = me.clientX - startX;
+    const newDays = Math.max(1, Math.round(origDays + dx / DAY_W));
+    if (newDays !== lastDays) {
+      lastDays = newDays; ev.days = newDays;
+      const bar = document.querySelector(`.event-bar[data-id="${id}"]`);
+      if (bar) {
+        const si = daysBetween(startDate, parseDate(ev.date));
+        const cs = Math.max(0, si);
+        const ce = Math.min(totalDays, si + newDays);
+        bar.style.width = ((ce - cs) * DAY_W - 4) + 'px';
+      }
+    }
+  };
+  const onUp = () => {
+    document.removeEventListener('pointermove', onMove);
+    document.removeEventListener('pointerup', onUp);
+    setSaveState(true); saveData(); render();
+  };
+  document.addEventListener('pointermove', onMove);
+  document.addEventListener('pointerup', onUp);
+}
+
+// ===== リサイズ左端（開始日変更） =====
+function startResizeLeft(e, id) {
+  e.preventDefault(); e.stopPropagation();
+  const ev = events.find(v => v.id === id);
+  if (!ev || !ev.date) return;
+  const startX = e.clientX;
+  const origDate = parseDate(ev.date);
+  const origDays = ev.days || 7;
+  let lastDelta = 0;
+  const onMove = (me) => {
+    const dx = me.clientX - startX;
+    const delta = Math.round(dx / DAY_W); // 負なら左へ（早める）
+    if (delta === lastDelta) return;
+    lastDelta = delta;
+    const newDays = Math.max(1, origDays - delta);
+    const newDate = addDays(origDate, delta);
+    ev.date = toDateStr(newDate);
+    ev.days = newDays;
+    const bar = document.querySelector(`.event-bar[data-id="${id}"]`);
+    if (bar) {
+      const si = daysBetween(startDate, newDate);
+      const cs = Math.max(0, si);
+      const ce = Math.min(totalDays, si + newDays);
+      bar.style.left  = (cs * DAY_W + 2) + 'px';
+      bar.style.width = ((ce - cs) * DAY_W - 4) + 'px';
+    }
+  };
+  const onUp = () => {
+    document.removeEventListener('pointermove', onMove);
+    document.removeEventListener('pointerup', onUp);
+    setSaveState(true); saveData(); render();
+  };
+  document.addEventListener('pointermove', onMove);
+  document.addEventListener('pointerup', onUp);
+}
+
+// ===== モーダル =====
+function openModal(id) {
+  deselectBar();
+  editingId = id;
+  document.getElementById('modalOverlay').classList.add('open');
+  if (id === null) {
+    document.getElementById('modalTitle').textContent = '物件を追加';
+    document.getElementById('fName').value = '';
+    document.getElementById('fType').value = 'MC';
+    document.getElementById('fDate').value = '';
+    document.getElementById('fDays').value = '7';
+    document.getElementById('fNote').value = '';
+    document.getElementById('btnDel').style.display = 'none';
+  } else {
+    const ev = events.find(e => e.id === id);
+    document.getElementById('modalTitle').textContent = '物件を編集';
+    document.getElementById('fName').value = ev.name;
+    document.getElementById('fType').value = ev.type;
+    document.getElementById('fDate').value = ev.date || '';
+    document.getElementById('fDays').value = ev.days || 7;
+    document.getElementById('fNote').value = ev.note || '';
+    document.getElementById('btnDel').style.display = '';
+  }
+}
+function closeModal() {
+  document.getElementById('modalOverlay').classList.remove('open');
+  editingId = null;
+}
+function saveEvent() {
+  const name = document.getElementById('fName').value.trim();
+  if (!name) { alert('店舗名を入力してください'); return; }
+  const type = document.getElementById('fType').value;
+  const date = document.getElementById('fDate').value;
+  const days = parseInt(document.getElementById('fDays').value) || 7;
+  const note = document.getElementById('fNote').value.trim();
+  if (editingId === null) {
+    events.push({ id: nextId++, date, name, note, type, days });
+  } else {
+    const ev = events.find(e => e.id === editingId);
+    Object.assign(ev, { name, type, date, note, days });
+  }
+  closeModal();
+  setSaveState(true);
+  saveData();
+  render();
+}
+function deleteEvent() {
+  if (!confirm('削除しますか？')) return;
+  events = events.filter(e => e.id !== editingId);
+  closeModal();
+  setSaveState(true);
+  saveData();
+  render();
+}
+document.getElementById('modalOverlay').addEventListener('click', function(e) {
+  if (e.target === this) closeModal();
+});
+
+// ===== スクロール外クリックで選択解除 =====
+document.getElementById('scrollBox').addEventListener('pointerdown', e => {
+  if (!e.target.closest('.event-bar') && !e.target.closest('.bar-actions') && selectedId !== null) {
+    deselectBar();
+  }
+});
+
+// ===== スクロール & ピンチズーム =====
+const sb = document.getElementById('scrollBox');
+
+// --- 1本指ドラッグスクロール ---
+let isDrag = false, dsx, dsy, dsl, dst;
+
+// --- ピンチズーム状態 ---
+let isPinching = false;
+let pinchStartDist = 0;
+let pinchStartScale = 1;
+let pinchMidXInContent = 0; // コンテンツ座標系での中心X
+
+// グリッドwrapperに transform を当てる
+function applyScale(newScale, anchorClientX) {
+  newScale = Math.max(SCALE_MIN, Math.min(SCALE_MAX, newScale));
+  if (Math.abs(newScale - curScale) < 0.005) return;
+  const gc = document.getElementById('gridContainer');
+  const sbRect = sb.getBoundingClientRect();
+  const anchor = anchorClientX !== undefined ? anchorClientX : sbRect.width / 2;
+  // コンテンツ座標でのアンカー位置
+  const anchorInContent = (sb.scrollLeft + anchor) / curScale;
+  curScale = newScale;
+  gc.style.transformOrigin = '0 0';
+  gc.style.transform = `scale(${curScale})`;
+  updateScrollSize();
+  // アンカーが画面上の同じ位置に来るようscroll補正
+  sb.scrollLeft = anchorInContent * curScale - anchor;
+}
+
+
+
+function getTouchDist(t) {
+  const dx = t[0].clientX - t[1].clientX;
+  const dy = t[0].clientY - t[1].clientY;
+  return Math.sqrt(dx*dx + dy*dy);
+}
+
+sb.addEventListener('touchstart', e => {
+  if (e.touches.length === 2) {
+    isPinching = true;
+    isDrag = false;
+    pinchStartDist  = getTouchDist(e.touches);
+    pinchStartScale = curScale;
+    const sbRect = sb.getBoundingClientRect();
+    // 画面上のピンチ中心（sb左端基準）
+    pinchMidXInContent = ((e.touches[0].clientX + e.touches[1].clientX) / 2) - sbRect.left;
+    e.preventDefault();
+  } else if (e.touches.length === 1 && !isPinching) {
+    // 1本指スクロール開始
+    isDrag = true;
+    dsx = e.touches[0].pageX; dsy = e.touches[0].pageY;
+    dsl = sb.scrollLeft;      dst  = sb.scrollTop;
+  }
+}, { passive: false });
+
+sb.addEventListener('touchmove', e => {
+  if (isPinching && e.touches.length === 2) {
+    e.preventDefault();
+    const dist = getTouchDist(e.touches);
+    const newScale = pinchStartScale * (dist / pinchStartDist);
+    applyScale(newScale, pinchMidXInContent);
+    updateScrollSize();
+  } else if (isDrag && e.touches.length === 1) {
+    e.preventDefault();
+    sb.scrollLeft = dsl - (e.touches[0].pageX - dsx);
+    sb.scrollTop  = dst  - (e.touches[0].pageY - dsy);
+  }
+}, { passive: false });
+
+sb.addEventListener('touchend', e => {
+  if (e.touches.length < 2) isPinching = false;
+  if (e.touches.length === 0) isDrag = false;
+}, { passive: true });
+
+// マウスドラッグ（PC用）
+sb.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch') return; // タッチはtouchイベントで処理
+  if (e.target.closest('.event-bar') || e.target.closest('.bar-actions') || e.target.closest('.left-row')) return;
+  isDrag=true; dsx=e.pageX; dsy=e.pageY; dsl=sb.scrollLeft; dst=sb.scrollTop;
+  sb.setPointerCapture(e.pointerId);
+  e.preventDefault();
+}, { passive: false });
+sb.addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch' || !isDrag) return;
+  sb.scrollLeft = dsl - (e.pageX - dsx);
+  sb.scrollTop  = dst - (e.pageY - dsy);
+});
+sb.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') isDrag = false; });
+
+// ===== 初期化 =====
+(async () => {
+  await loadData();
+  render();
+})();
+
+// スケーラーdivを作成（transformはスクロール範囲に影響しないため代替手段）
+// → 実はCSSでscroll-boxにoverflow:autoにgridContainerを直接入れて
+//   transformするとスクロール範囲が変わらない問題がある。
+// → gridContainerをscalerで包んでscalerのサイズをJS制御する。
+(function setupScaler() {
+  const gc = document.getElementById('gridContainer');
+  const scaler = document.createElement('div');
+  scaler.id = 'scaler';
+  scaler.style.cssText = 'position:relative;';
+  gc.parentNode.insertBefore(scaler, gc);
+  scaler.appendChild(gc);
+  gc.style.transformOrigin = '0 0';
+})();
+
+// 今日を中央に
+setTimeout(() => {
+  const ti = daysBetween(startDate, today);
+  const viewW = sb.clientWidth - 130;
+  sb.scrollLeft = Math.max(0, ti * DAY_W - viewW / 2);
+  updateScrollSize();
+}, 50);
+</script>
+</body>
+</html>
